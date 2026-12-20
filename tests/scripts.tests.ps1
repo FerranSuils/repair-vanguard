@@ -1,0 +1,62 @@
+#Requires -Modules Pester
+
+BeforeAll {
+    $scriptRoot = Join-Path $PSScriptRoot ".." "scripts"
+    $scriptFiles = Get-ChildItem $scriptRoot -Filter *.ps1
+}
+
+Describe "Estructura del repo" {
+    It "Todos los scripts del plan existen" {
+        foreach ($f in "comun.ps1", "diagnostico.ps1", "backup-registro.ps1", "restaurar-registro.ps1",
+                       "desinstalar-completo.ps1", "instalar-vanguard.ps1", "desbanear-limpieza.ps1",
+                       "verificar.ps1", "reparar-completo.ps1", "ejecutar-todo.ps1") {
+            Test-Path (Join-Path $scriptRoot $f) | Should -BeTrue
+        }
+    }
+
+    It "PLAN.md existe y referencia los scripts" {
+        $plan = Get-Content (Join-Path $PSScriptRoot ".." "PLAN.md") -Raw
+        $plan | Should -Match "diagnostico.ps1"
+    }
+}
+
+Describe "Sintaxis de los scripts" {
+    It "Todos los .ps1 parsean sin errores" {
+        foreach ($file in $scriptFiles) {
+            $errors = $null
+            $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            $errors | Should -BeNullOrEmpty -Because "el script $($file.Name) debe parsear"
+        }
+    }
+}
+
+Describe "comun.ps1" {
+    BeforeAll {
+        . (Join-Path $scriptRoot "comun.ps1")
+    }
+
+    It "Test-Admin devuelve un booleano" {
+        Test-Admin | Should -BeOfType ([bool])
+    }
+
+    It "Write-LogEntry escribe en el log sin lanzar excepcion" {
+        $tmp = New-TemporaryFile
+        Write-LogEntry "mensaje de prueba" -LogFile $tmp.FullName
+        Get-Content $tmp.FullName | Should -Match "mensaje de prueba"
+        Remove-Item $tmp.FullName
+    }
+}
+
+Describe "PSScriptAnalyzer" {
+    BeforeAll {
+        Import-Module PSScriptAnalyzer
+    }
+
+    It "Ningun script tiene errores de analyzer" {
+        foreach ($file in $scriptFiles) {
+            $hallazgos = Invoke-ScriptAnalyzer -Path $file.FullName -ExcludeRule PSAvoidUsingWriteHost -Severity Error,Warning
+            $hallazgos | Should -BeNullOrEmpty -Because "$($file.Name) no debe tener errores"
+        }
+    }
+}

@@ -64,7 +64,7 @@ DISM /Online /Cleanup-Image /RestoreHealth
 
 | Síntoma | Diagnóstico | Ir a |
 |---|---|---|
-| `vgc`不存在 o en "Disabled", `vgk` arranca | Instalación a medias | Fase 2+3 |
+| `vgc` no existe o está en "Disabled", `vgk` arranca | Instalación a medias | Fase 2+3 |
 | `sc query vgk` dice "marked for deletion" | Desinstalación a medias | Fase 2 (paso de borrado pendiente de reinicio) |
 | Archivos `.sys`/`.exe` faltan o con tamaño 0 | Instalación corrupta | Fase 2+3 |
 | Vanguard instalado pero el cliente da error VAN-* | Conflicto de config/driver | Fase 2+3+4 |
@@ -211,10 +211,19 @@ Get-Service vgc | Select-Object StartType
 
 ---
 
-## Scripts auxiliares
+## Scripts auxiliares (implementados)
 
-- `scripts/diagnostico.ps1` — salida completa del diagnóstico (Fase 1) a un log.
-- `scripts/desinstalar-completo.ps1` — Fase 2 completa.
-- `scripts/verificar.ps1` — Fase 6.
+| Script | Fase | Descripción |
+| --- | --- | --- |
+| `scripts/comun.ps1` | — | Funciones compartidas: `Test-Admin`, `Assert-Admin`, `Write-LogEntry`, `Get-VanguardBackupDir` |
+| `scripts/backup-registro.ps1` | 0 | Exporta `vgc`, `vgk` y `Riot Games\Riot Vanguard` a `Desktop\vanguard-backup\` |
+| `scripts/restaurar-registro.ps1` | — | Restaura un backup `.reg` (por defecto el más reciente) |
+| `scripts/diagnostico.ps1` | 1 | Diagnóstico completo a log con clasificación de fallos (exit 0/2) |
+| `scripts/desinstalar-completo.ps1` | 2 | Desinstalación limpia completa (opcional `-Reboot`) |
+| `scripts/instalar-vanguard.ps1` | 3 | Guía la instalación oficial desde el cliente |
+| `scripts/desbanear-limpieza.ps1` | 5.1 | Detecta software conflictivo; `-Desinstalar` lo elimina |
+| `scripts/verificar.ps1` | 6 | Verificación final con códigos de salida |
+| `scripts/reparar-completo.ps1` | — | Orquestador por fases (`-Fase backup\|diagnostico\|desinstalar\|instalar\|verificar\|todo`) |
+| `scripts/ejecutar-todo.ps1` | — | Bootstrap que se auto-eleva como Administrador |
 
 *Última actualización del plan: 2026-12-20.*

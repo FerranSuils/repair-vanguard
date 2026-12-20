@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  lint-y-tests:
+    name: Lint y Pester
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ejecutar PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck
+          $hallazgos = Invoke-ScriptAnalyzer -Path scripts -ExcludeRule PSAvoidUsingWriteHost -Severity Error, Warning -Recurse
+          if ($hallazgos) { $hallazgos | Format-Table; throw "PSScriptAnalyzer encontro hallazgos" }
+
+      - name: Ejecutar Pester
+        shell: pwsh
+        run: |
+          Install-Module Pester -Force -SkipPublisherCheck
+          $resultado = Invoke-Pester -Path tests -Output Detailed -PassThru
+          if ($resultado.FailedCount -gt 0) { throw "Pester: $($resultado.FailedCount) tests fallidos" }

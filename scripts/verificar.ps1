@@ -1,11 +1,46 @@
-# Verificacion final de Vanguard - ejecutar como Administrador
-$ok = $true
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Verificacion final tras reparar/reinstalar Vanguard (fase 6 del plan).
+.DESCRIPTION
+    Comprueba servicios, driver, archivos, Secure Boot y arranque.
+    Codigo de salida: 0 = todo OK, 2 = hay problemas.
+#>
+[CmdletBinding()]
+param()
 
-$vgk = sc.exe query vgk
-if ($vgk -match "RUNNING") { Write-Host "[OK] vgk en ejecucion" } else { Write-Host "[FAIL] vgk NO esta en ejecucion"; $ok = $false }
+. "$PSScriptRoot\comun.ps1"
+Assert-Admin -Nombre "verificar.ps1"
+
+$fallos = @()
+
+$vgk = & sc.exe query vgk 2>&1
+if ($vgk -match "RUNNING") { Write-LogEntry "vgk en ejecucion" -Nivel OK }
+else { $fallos += "vgk NO esta en ejecucion (ejecuta: sc start vgk)"; Write-LogEntry "vgk NO en ejecucion" -Nivel ERROR }
 
 $vgc = Get-Service vgc -ErrorAction SilentlyContinue
-if ($vgc -and $vgc.Status -eq "Running") { Write-Host "[OK] vgc en ejecucion" } else { Write-Host "[FAIL] vgc NO esta en ejecucion"; $ok = $false }
+if ($vgc -and $vgc.Status -eq "Running") { Write-LogEntry "vgc en ejecucion" -Nivel OK }
+else { $fallos += "vgc NO esta en ejecucion (ejecuta: sc start vgc)"; Write-LogEntry "vgc NO en ejecucion" -Nivel ERROR }
 
-if ($ok) { Write-Host "Todo correcto. Abre el cliente de LoL y comprueba que no hay sancion activa." -ForegroundColor Green }
-else { Write-Host "Hay problemas. Ejecuta scripts/diagnostico.ps1 y revisa el log." -ForegroundColor Red }
+foreach ($par in @{ "vgc.exe" = "C:\Program Files\Riot Vanguard\vgc.exe";
+                    "vgk.sys"  = "C:\Windows\System32\drivers\vgk.sys" }.GetEnumerator()) {
+    if (Test-Path $par.Value) { Write-LogEntry "$($par.Key): presente" -Nivel OK }
+    else { $fallos += "Falta $($par.Key)"; Write-LogEntry "Falta $($par.Key)" -Nivel ERROR }
+}
+
+if (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\vgc" -Name Start -ErrorAction SilentlyContinue) {
+    Write-LogEntry "Clave de registro vgc: presente" -Nivel OK
+} else { $fallos += "Falta clave de registro vgc"; Write-LogEntry "Falta clave vgc" -Nivel ERROR }
+
+$sb = & Confirm-SecureBootUEFI 2>&1
+Write-LogEntry "Secure Boot: $sb" -Nivel $(if ($sb -eq $true) { "OK" } else { "WARN" })
+
+if ($fallos.Count -eq 0) {
+    Write-LogEntry "Todo correcto. Abre el cliente de LoL y comprueba que Vanguard arranca sin errores." -Nivel OK
+    exit 0
+} else {
+    Write-LogEntry "Problemas ($($fallos.Count)):" -Nivel ERROR
+    $fallos | ForEach-Object { Write-LogEntry "  - $_" -Nivel ERROR }
+    Write-LogEntry "Ejecuta scripts/diagnostico.ps1 y revisa el log." -Nivel WARN
+    exit 2
+}
