@@ -1,4 +1,4 @@
-# remove-ban-vanguard
+# repair-vanguard
 
 Plan y scripts de PowerShell para **reparar instalaciones corruptas de Riot Vanguard** y **reducir el riesgo de bans por falsos positivos** en League of Legends (Windows).
 
