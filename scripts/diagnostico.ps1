@@ -27,7 +27,15 @@ foreach ($svc in "vgc", "vgk") {
     $query | ForEach-Object { Write-LogEntry "  $_" -LogFile $logFile }
     Write-LogEntry "sc qc $svc :" -LogFile $logFile
     $qc | ForEach-Object { Write-LogEntry "  $_" -LogFile $logFile }
-    if ($query -notmatch "RUNNING") { $fallos += "Servicio/driver '$svc' NO esta en ejecucion" }
+    $enEjecucion = [bool]($query -match "RUNNING")
+    if ($enEjecucion) {
+        Write-LogEntry "Servicio '$svc': en ejecucion" -Nivel OK -LogFile $logFile
+    } elseif ($svc -eq "vgc") {
+        Write-LogEntry "Servicio 'vgc' parado: normal (inicio bajo demanda, arranca solo al jugar una partida)" -Nivel WARN -LogFile $logFile
+    } else {
+        $fallos += "Driver 'vgk' NO esta en ejecucion (ejecuta: sc start vgk)"
+        Write-LogEntry "Driver 'vgk' NO en ejecucion" -Nivel ERROR -LogFile $logFile
+    }
 }
 
 # --- Registro ---
@@ -46,8 +54,7 @@ else { Write-LogEntry "Riot Vanguard (SOFTWARE): no encontrado" -Nivel WARN -Log
 Write-LogEntry "--- Archivos ---" -LogFile $logFile
 $archivos = @{
     "vgc.exe"            = "C:\Program Files\Riot Vanguard\vgc.exe"
-    "vgk.sys (Program)"  = "C:\Program Files\Riot Vanguard\vgk.sys"
-    "vgk.sys (drivers)"  = "C:\Windows\System32\drivers\vgk.sys"
+    "vgk.sys"            = "C:\Program Files\Riot Vanguard\vgk.sys"
     "vgtray.exe"         = "C:\Program Files\Riot Vanguard\vgtray.exe"
 }
 foreach ($par in $archivos.GetEnumerator()) {

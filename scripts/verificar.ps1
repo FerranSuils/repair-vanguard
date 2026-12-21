@@ -15,15 +15,16 @@ Assert-Admin -Nombre "verificar.ps1"
 $fallos = @()
 
 $vgk = & sc.exe query vgk 2>&1
-if ($vgk -match "RUNNING") { Write-LogEntry "vgk en ejecucion" -Nivel OK }
+if ([bool]($vgk -match "RUNNING")) { Write-LogEntry "vgk en ejecucion" -Nivel OK }
 else { $fallos += "vgk NO esta en ejecucion (ejecuta: sc start vgk)"; Write-LogEntry "vgk NO en ejecucion" -Nivel ERROR }
 
 $vgc = Get-Service vgc -ErrorAction SilentlyContinue
 if ($vgc -and $vgc.Status -eq "Running") { Write-LogEntry "vgc en ejecucion" -Nivel OK }
-else { $fallos += "vgc NO esta en ejecucion (ejecuta: sc start vgc)"; Write-LogEntry "vgc NO en ejecucion" -Nivel ERROR }
+else { Write-LogEntry "vgc parado: normal si no hay partida en curso (inicio bajo demanda)" -Nivel WARN }
 
-foreach ($par in @{ "vgc.exe" = "C:\Program Files\Riot Vanguard\vgc.exe";
-                    "vgk.sys"  = "C:\Windows\System32\drivers\vgk.sys" }.GetEnumerator()) {
+foreach ($par in @{ "vgc.exe"   = "C:\Program Files\Riot Vanguard\vgc.exe";
+                    "vgk.sys"    = "C:\Program Files\Riot Vanguard\vgk.sys";
+                    "vgtray.exe" = "C:\Program Files\Riot Vanguard\vgtray.exe" }.GetEnumerator()) {
     if (Test-Path $par.Value) { Write-LogEntry "$($par.Key): presente" -Nivel OK }
     else { $fallos += "Falta $($par.Key)"; Write-LogEntry "Falta $($par.Key)" -Nivel ERROR }
 }

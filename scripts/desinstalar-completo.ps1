@@ -55,10 +55,10 @@ Write-LogEntry "Limpiando claves de registro..." -LogFile $logFile
 foreach ($clave in "HKLM:\SYSTEM\CurrentControlSet\Services\vgc",
                    "HKLM:\SYSTEM\CurrentControlSet\Services\vgk",
                    "HKLM:\SOFTWARE\Riot Games\Riot Vanguard") {
-    if (Test-Path $clave) { Remove-Item $clave -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $clave) { Remove-Item $clave -Recurse -Force -ErrorAction SilentlyContinue }
 }
 Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
-    Where-Object { $_.PSChildName -like "*Vanguard*" } | ForEach-Object { Remove-Item $_.PSPath -Force }
+    Where-Object { $_.PSChildName -like "*Vanguard*" } | ForEach-Object { Remove-Item $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
 Write-LogEntry "Registro limpiado" -Nivel OK -LogFile $logFile
 
 # 5) Arranque

@@ -18,6 +18,23 @@ Describe "Estructura del repo" {
         $plan = Get-Content (Join-Path $PSScriptRoot ".." "PLAN.md") -Raw
         $plan | Should -Match "diagnostico.ps1"
     }
+
+    It "diagnostico.ps1 no comprueba vgk.sys en System32\drivers (falso positivo por diseno)" {
+        $contenido = Get-Content (Join-Path $scriptRoot "diagnostico.ps1") -Raw
+        $contenido | Should -Not -Match "System32\\drivers\\vgk\.sys"
+    }
+
+    It "diagnostico.ps1 evalua el servicio con -not (array -match ...) y no con -notmatch directo" {
+        $contenido = Get-Content (Join-Path $scriptRoot "diagnostico.ps1") -Raw
+        $contenido | Should -Match '\[bool\]\(\$query -match "RUNNING"\)'
+        $contenido | Should -Not -Match '\$query -notmatch'
+    }
+
+    It "desinstalar-completo.ps1 usa -Recurse al borrar claves (sin prompts interactivos)" {
+        $contenido = Get-Content (Join-Path $scriptRoot "desinstalar-completo.ps1") -Raw
+        $contenido | Should -Match 'Remove-Item \$clave -Recurse -Force'
+        $contenido | Should -Match 'Remove-Item \$_\.PSPath -Recurse -Force'
+    }
 }
 
 Describe "Sintaxis de los scripts" {

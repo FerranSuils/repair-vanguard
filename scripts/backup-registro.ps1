@@ -24,8 +24,10 @@ foreach ($clave in $claves) {
     & reg.exe export $clave $destino /y 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) {
         Write-LogEntry "Backup OK: $clave -> $destino" -Nivel OK
+    } elseif (-not (Test-Path ($clave -replace '^(HKLM|HKCU|HKU)\\', '$1:\'))) {
+        Write-LogEntry "Clave ausente (normal en instalaciones actuales, no hay nada que respaldar): $clave" -Nivel WARN
     } else {
-        Write-LogEntry "Backup FALLIDO (¿clave ausente?): $clave" -Nivel WARN
+        Write-LogEntry "Backup FALLIDO (la clave existe pero no se pudo exportar): $clave" -Nivel ERROR
         $fallo = $true
     }
 }

@@ -5,7 +5,8 @@
 .DESCRIPTION
     Uso: reparar-completo.ps1 [-Fase <nombre>]
     Fases: backup | diagnostico | desinstalar | instalar | verificar | todo
-    Por defecto ejecuta 'todo' (backup -> diagnostico -> desinstalar -> instalar -> verificar).
+    Por defecto ejecuta 'todo' (backup -> diagnostico; si Vanguard esta sano, termina;
+    si hay problemas, desinstalar -> instalar).
     Ejecutar como Administrador.
 #>
 [CmdletBinding()]
@@ -33,6 +34,10 @@ switch ($Fase) {
     "todo" {
         Invoke-Fase "backup-registro.ps1"
         Invoke-Fase "diagnostico.ps1"
+        if ($LASTEXITCODE -eq 0) {
+            Write-LogEntry "Vanguard esta sano: no hace falta reparar. Si aun asi quieres reinstalarlo a limpio: reparar-completo.ps1 -Fase desinstalar" -Nivel OK
+            exit 0
+        }
         Invoke-Fase "desinstalar-completo.ps1"
         Invoke-Fase "instalar-vanguard.ps1"
         Write-LogEntry "Si acabas de desinstalar, reinicia el PC y luego ejecuta: reparar-completo.ps1 -Fase verificar" -Nivel WARN
