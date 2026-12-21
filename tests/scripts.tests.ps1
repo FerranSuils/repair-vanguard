@@ -35,6 +35,29 @@ Describe "Estructura del repo" {
         $contenido | Should -Match 'Remove-Item \$clave -Recurse -Force'
         $contenido | Should -Match 'Remove-Item \$_\.PSPath -Recurse -Force'
     }
+
+    It "desinstalar-completo.ps1 no usa Stop-Service (evita el bloqueo indefinido con vgk)" {
+        $contenido = Get-Content (Join-Path $scriptRoot "desinstalar-completo.ps1") -Raw
+        $contenido | Should -Not -Match '(?m)^\s*Stop-Service'
+    }
+
+    It "desinstalar-completo.ps1 detiene y elimina los servicios con sc.exe (sin esperar)" {
+        $contenido = Get-Content (Join-Path $scriptRoot "desinstalar-completo.ps1") -Raw
+        $contenido | Should -Match 'sc\.exe stop \$svc'
+        $contenido | Should -Match 'sc\.exe delete \$svc'
+    }
+
+    It "desinstalar-completo.ps1 programa el borrado de archivos bloqueados al reiniciar" {
+        $contenido = Get-Content (Join-Path $scriptRoot "desinstalar-completo.ps1") -Raw
+        $contenido | Should -Match 'MoveFileEx'
+        $contenido | Should -Match '\$flagBorrarAlReiniciar = 0x4'
+    }
+
+    It "diagnostico.ps1 distingue instalacion ausente de instalacion corrupta" {
+        $contenido = Get-Content (Join-Path $scriptRoot "diagnostico.ps1") -Raw
+        $contenido | Should -Match '\$instalacionAusente'
+        $contenido | Should -Not -Match 'Archivo corrupto/ausente'
+    }
 }
 
 Describe "Sintaxis de los scripts" {

@@ -74,19 +74,45 @@ DISM /Online /Cleanup-Image /RestoreHealth
 
 ## Fase 2 — Desinstalación completa y limpia
 
-Orden importa: parar servicios antes de borrar, y borrar el driver de `vgk` con `sc delete`
+Orden importa: marcar los servicios para eliminación antes de borrar, y borrar el driver de `vgk` con `sc delete`
 (deja el estado "pending" hasta reinicio).
 
+**No usar `Stop-Service`**: espera a que el servicio llegue a `STOPPED`, y `vgk` (kernel driver) puede
+bloquearse indefinidamente. `sc.exe stop` devuelve `STOP_PENDING` al instante y no bloquea.
+
 ```powershell
-# 1) Parar y deshabilitar servicios
-Stop-Service vgc -Force -ErrorAction SilentlyContinue
-Set-Service vgc -StartupType Disabled
-sc.exe delete vgc
+# 1) Parar y eliminar servicios (sin espera activa)
+foreach ($svc in "vgc", "vgk") {
+    sc.exe stop $svc
+    sc.exe delete $svc
+    if (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
+        Set-Service $svc -StartupType Disabled   # red de seguridad
+    }
+}
+```
 
-# 2) Driver kernel (requiere reinicio para liberar vgk.sys)
-Stop-Service vgk -Force -ErrorAction SilentlyContinue
-sc.exe delete vgk
+`vgc` parado es normal (inicio bajo demanda, solo arranca al jugar): tratarlo como WARN, no como fallo.
+`vgk` seguirá cargado en memoria hasta reiniciar el PC.
 
+```powershell
+# 2) Archivos bloqueados en C:\Program Files\Riot Vanguard
+# MoveFileEx solo funciona sobre archivos (no sobre directorios) y requiere
+# MOVEFILE_DELAY_UNTIL_REBOOT = 0x4 (0x1 es MOVEFILE_REPLACE_EXISTING)
+Remove-Item "C:\Program Files\Riot Vanguard" -Recurse -Force -ErrorAction SilentlyContinue
+# si sobrevive: programar borrado al reinicio de cada archivo en uso
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+namespace RiotVanguard {
+    public static class ArchivoEnReinicio {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
+    }
+}
+'@
+[RiotVanguard.ArchivoEnReinicio]::MoveFileEx($_.FullName, $null, 0x4)
+```
+
+```powershell
 # 3) Matar procesos residuales
 taskkill /f /im vgtray.exe 2>$null
 taskkill /f /im vgc.exe 2>$null
