@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Desinstalacion completa y limpia de Riot Vanguard (fase 2 del plan).
+    Complete clean uninstall of Riot Vanguard (plan phase 2).
 .DESCRIPTION
-    Para y elimina los servicios vgc/vgk, procesos residuales, carpetas, claves de
-    registro y entradas de arranque. Requiere reiniciar el PC al terminar para
-    liberar vgk.sys. Ejecutar como Administrador.
+    Stops and deletes the vgc/vgk services, leftover processes, folders, registry
+    keys, and startup entries. The PC must be restarted afterwards to
+    release vgk.sys. Run as Administrator.
 .PARAMETER Reboot
-    Reinicia el PC automaticamente al finalizar.
+    Restarts the PC automatically when finished.
 #>
 [CmdletBinding()]
 param(
@@ -20,14 +20,14 @@ Assert-Admin -Nombre "desinstalar-completo.ps1"
 $backupDir = Get-VanguardBackupDir
 $logFile = Join-Path $backupDir "desinstalacion-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
 
-Write-LogEntry "Iniciando desinstalacion completa de Vanguard" -LogFile $logFile
+Write-LogEntry "Starting complete Vanguard uninstall" -LogFile $logFile
 
-# Backup automatico de registro antes de tocar nada
+# Automatic registry backup before changing anything
 & "$PSScriptRoot\backup-registro.ps1"
 
-# 1) Parar y eliminar servicios
-# sc.exe stop devuelve STOP_PENDING al instante; Stop-Service espera a STOPPED y vgk puede bloquearse indefinidamente
-Write-LogEntry "Eliminando servicios vgc/vgk..." -LogFile $logFile
+# 1) Stop and delete services
+# sc.exe stop returns STOP_PENDING immediately; Stop-Service waits for STOPPED and vgk can block indefinitely
+Write-LogEntry "Deleting vgc/vgk services..." -LogFile $logFile
 foreach ($svc in "vgc", "vgk") {
     & sc.exe stop $svc 2>&1 | Out-Null
     $salida = & sc.exe delete $svc 2>&1
@@ -35,28 +35,28 @@ foreach ($svc in "vgc", "vgk") {
     if ($LASTEXITCODE -eq 0) {
         Write-LogEntry "sc delete ${svc}: OK ($texto)" -Nivel OK -LogFile $logFile
     } elseif ($texto -match "marked for deletion|1072") {
-        Write-LogEntry "sc delete ${svc}: marcado para eliminacion (requiere reiniciar el PC)" -Nivel OK -LogFile $logFile
+        Write-LogEntry "sc delete ${svc}: marked for deletion (the PC must be restarted)" -Nivel OK -LogFile $logFile
     } elseif ($texto -match "1060|does not exist|no longer exist") {
-        Write-LogEntry "Servicio ${svc}: ya no existe" -Nivel OK -LogFile $logFile
+        Write-LogEntry "Service ${svc}: no longer exists" -Nivel OK -LogFile $logFile
     } else {
         Write-LogEntry "sc delete ${svc}: $texto" -Nivel WARN -LogFile $logFile
     }
     if (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
         Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
-        Write-LogEntry "Servicio ${svc}: sigue presente, se ha deshabilitado como red de seguridad" -Nivel WARN -LogFile $logFile
+        Write-LogEntry "Service ${svc}: still present, disabled as a safety net" -Nivel WARN -LogFile $logFile
     }
 }
-Write-LogEntry "Servicios procesados sin espera activa: vgk puede seguir cargado en memoria hasta reiniciar" -Nivel WARN -LogFile $logFile
+Write-LogEntry "Services processed without waiting: vgk may stay loaded in memory until restart" -Nivel WARN -LogFile $logFile
 
-# 2) Procesos residuales
-Write-LogEntry "Matando procesos residuales..." -LogFile $logFile
+# 2) Leftover processes
+Write-LogEntry "Stopping leftover processes..." -LogFile $logFile
 foreach ($proc in "vgtray", "vgc", "vgk", "RiotClientServices") {
     & taskkill /f /im "$proc.exe" 2>$null | Out-Null
 }
-Write-LogEntry "Procesos limpiados" -Nivel OK -LogFile $logFile
+Write-LogEntry "Processes cleaned" -Nivel OK -LogFile $logFile
 
-# 3) Carpetas
-# Los archivos en uso (vgk.sys cargado) se programan para borrarse en el reinicio via MoveFileEx
+# 3) Folders
+# Files in use (loaded vgk.sys) are scheduled for deletion on restart via MoveFileEx
 if (-not ("RiotVanguard.ArchivoEnReinicio" -as [type])) {
     Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
@@ -71,31 +71,31 @@ namespace RiotVanguard {
 $flagBorrarAlReiniciar = 0x4
 $pendientesReinicio = @()
 
-Write-LogEntry "Borrando carpetas de Vanguard..." -LogFile $logFile
+Write-LogEntry "Deleting Vanguard folders..." -LogFile $logFile
 foreach ($dir in "C:\Program Files\Riot Vanguard", "$env:ProgramData\Riot Games\Vanguard") {
     if (-not (Test-Path $dir)) { continue }
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     if (-not (Test-Path $dir)) {
-        Write-LogEntry "Borrado: $dir" -Nivel OK -LogFile $logFile
+        Write-LogEntry "Deleted: $dir" -Nivel OK -LogFile $logFile
         continue
     }
-    Write-LogEntry "Quedan elementos bloqueados en $dir (driver en uso)" -Nivel WARN -LogFile $logFile
+    Write-LogEntry "Locked items remain in $dir (driver in use)" -Nivel WARN -LogFile $logFile
     Get-ChildItem $dir -File -ErrorAction SilentlyContinue | ForEach-Object {
         $programado = [RiotVanguard.ArchivoEnReinicio]::MoveFileEx($_.FullName, $null, $flagBorrarAlReiniciar)
         if ($programado) {
             $pendientesReinicio += $_.FullName
-            Write-LogEntry "Programado para borrar al reiniciar: $($_.FullName)" -Nivel OK -LogFile $logFile
+            Write-LogEntry "Scheduled for deletion on restart: $($_.FullName)" -Nivel OK -LogFile $logFile
         } else {
-            Write-LogEntry "No se pudo programar el borrado de $($_.FullName)" -Nivel WARN -LogFile $logFile
+            Write-LogEntry "Could not schedule deletion of $($_.FullName)" -Nivel WARN -LogFile $logFile
         }
     }
 }
 if ($pendientesReinicio.Count -gt 0) {
-    Write-LogEntry "Pendientes de borrado en el proximo arranque: $($pendientesReinicio -join ', ')" -Nivel WARN -LogFile $logFile
+    Write-LogEntry "Pending deletion on the next startup: $($pendientesReinicio -join ', ')" -Nivel WARN -LogFile $logFile
 }
 
-# 4) Registro
-Write-LogEntry "Limpiando claves de registro..." -LogFile $logFile
+# 4) Registry
+Write-LogEntry "Cleaning registry keys..." -LogFile $logFile
 foreach ($clave in "HKLM:\SYSTEM\CurrentControlSet\Services\vgc",
                    "HKLM:\SYSTEM\CurrentControlSet\Services\vgk",
                    "HKLM:\SOFTWARE\Riot Games\Riot Vanguard") {
@@ -103,22 +103,22 @@ foreach ($clave in "HKLM:\SYSTEM\CurrentControlSet\Services\vgc",
 }
 Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
     Where-Object { $_.PSChildName -like "*Vanguard*" } | ForEach-Object { Remove-Item $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
-Write-LogEntry "Registro limpiado" -Nivel OK -LogFile $logFile
+Write-LogEntry "Registry cleaned" -Nivel OK -LogFile $logFile
 
-# 5) Arranque
+# 5) Startup
 Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Riot Vanguard" -ErrorAction SilentlyContinue
-Write-LogEntry "Entrada de arranque eliminada" -Nivel OK -LogFile $logFile
+Write-LogEntry "Startup entry removed" -Nivel OK -LogFile $logFile
 
-Write-LogEntry "Desinstalacion completada. Log: $logFile" -Nivel OK
+Write-LogEntry "Uninstall completed. Log: $logFile" -Nivel OK
 if ($pendientesReinicio.Count -gt 0) {
-    Write-LogEntry "Hay $($pendientesReinicio.Count) archivo(s) que solo se liberaran tras reiniciar el PC" -Nivel WARN
+    Write-LogEntry "There are $($pendientesReinicio.Count) file(s) that will only be released after restarting the PC" -Nivel WARN
 } else {
-    Write-LogEntry "Todo borrado sin archivos en espera" -Nivel OK
+    Write-LogEntry "Everything deleted, no files waiting" -Nivel OK
 }
-Write-LogEntry "IMPORTANTE: reinicia el PC antes de reinstalar Vanguard" -Nivel WARN
+Write-LogEntry "IMPORTANT: restart the PC before reinstalling Vanguard" -Nivel WARN
 
 if ($Reboot) {
-    Write-LogEntry "Reiniciando en 10 segundos..." -Nivel WARN
+    Write-LogEntry "Restarting in 10 seconds..." -Nivel WARN
     Start-Sleep -Seconds 10
     Restart-Computer -Force
 }

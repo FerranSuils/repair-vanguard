@@ -1,10 +1,10 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Bootstrap: se auto-eleva como Administrador y ejecuta reparar-completo.ps1.
+    Bootstrap: elevates itself as Administrator and runs reparar-completo.ps1.
 .DESCRIPTION
-    Doble clic derecho > 'Ejecutar con PowerShell' funciona: el script se
-    relanza elevado automaticamente.
+    Right-click > 'Run with PowerShell' works: the script
+    relaunches itself elevated automatically.
 #>
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -13,4 +13,4 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }
 
 & "$PSScriptRoot\reparar-completo.ps1" -Fase todo
-Read-Host "Pulsa Enter para salir"
+Read-Host "Press Enter to exit"

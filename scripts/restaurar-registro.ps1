@@ -1,9 +1,9 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Restaura un backup de registro de Vanguard creado por backup-registro.ps1.
+    Restores a Vanguard registry backup created by backup-registro.ps1.
 .PARAMETER Archivo
-    Ruta al .reg a importar. Si se omite, usa el backup mas reciente del escritorio.
+    Path to the .reg file to import. If it is missing, the newest desktop backup is used.
 #>
 [CmdletBinding()]
 param(
@@ -19,16 +19,16 @@ if (-not (Test-Path $Archivo)) {
     if ($candidatos) { $Archivo = $candidatos[0].FullName }
 }
 if (-not (Test-Path $Archivo)) {
-    Write-LogEntry "No se encontro ningun backup .reg" -Nivel ERROR
+    Write-LogEntry "No .reg backup was found" -Nivel ERROR
     exit 1
 }
 
 $salida = & reg.exe import $Archivo 2>&1
 if ($LASTEXITCODE -eq 0) {
-    Write-LogEntry "Restauracion OK: $Archivo" -Nivel OK
-    Write-LogEntry "Reinicia el PC para aplicar los cambios de servicio/driver" -Nivel WARN
+    Write-LogEntry "Restore OK: $Archivo" -Nivel OK
+    Write-LogEntry "Restart the PC to apply the service/driver changes" -Nivel WARN
     exit 0
 } else {
-    Write-LogEntry "Restauracion FALLIDA: $salida" -Nivel ERROR
+    Write-LogEntry "Restore FAILED: $salida" -Nivel ERROR
     exit 2
 }

@@ -1,24 +1,33 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Repara automaticamente Riot Vanguard cuando League of Legends muestra VAN 59.
+    Repairs or diagnoses Riot Vanguard VAN errors.
 .DESCRIPTION
-    Restaura el driver vgk si falta, usando el backup de registro de
-    Desktop\vanguard-backup, y deja vgc en inicio bajo demanda.
-    Es idempotente: si vgk ya existe con la configuracion correcta, no lo recrea.
-    Si vgk esta instalado pero parado, indica que hace falta reiniciar.
+    Restores the vgk driver if it is missing, using the registry backup in
+    Desktop\vanguard-backup, and sets vgc to demand start.
+    Idempotent: if vgk already exists with the correct configuration, it is not recreated.
+    If vgk is installed but stopped, it says that a reboot is required.
 .PARAMETER BackupDir
-    Carpeta con HKLM_SYSTEM_CurrentControlSet_Services_vgk.reg y el .reg de vgc.
+    Folder containing HKLM_SYSTEM_CurrentControlSet_Services_vgk.reg and the vgc .reg file.
 .PARAMETER DryRun
-    Solo muestra lo que haria. No pide elevacion y no cambia nada.
+    Shows what it would do. Does not request elevation and changes nothing.
 .PARAMETER Reboot
-    Al terminar, pregunta si reiniciar Windows (S/N).
+    When finished, asks whether to restart Windows (Y/N).
 .PARAMETER NoPause
-    No espera Enter al final.
+    Does not wait for Enter at the end.
+.PARAMETER Code
+    VAN code to handle, for example 59, -117, or 9001. If omitted, the script tries to detect it.
+.PARAMETER Name
+    Named VAN error, for example RESTRICTION1, INCOMPATIBLE-SOFTWARE, or OEM-DRIVER.
+.PARAMETER List
+    Prints every supported VAN code and exits. Does not request elevation.
 #>
 [CmdletBinding()]
 param(
     [string] $BackupDir = 'C:\Users\Ferran Suils\Desktop\vanguard-backup',
+    [string] $Code,
+    [string] $Name,
+    [switch] $List,
     [switch] $DryRun,
     [switch] $Reboot,
     [switch] $NoPause
@@ -36,6 +45,8 @@ $script:Failed = $false
 $script:NeedsReboot = $false
 $script:Changed = $false
 $script:TranscriptStarted = $false
+
+. (Join-Path $PSScriptRoot 'scripts\VanSupport.ps1')
 
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -142,7 +153,7 @@ function Test-VgkConfigOk {
 
 function Test-RiotSignature([string] $Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        return [pscustomobject]@{ Ok = $false; Detail = "No existe $Path" }
+        return [pscustomobject]@{ Ok = $false; Detail = "Does not exist: $Path" }
     }
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
     $subject = ''
@@ -180,7 +191,7 @@ function Get-TargetProcesses {
 function Stop-RiotProcesses {
     $targets = @(Get-TargetProcesses)
     if ($targets.Count -eq 0) {
-        Write-Info 'No hay procesos de Riot, League o vgtray abiertos.'
+        Write-Info 'No Riot, League, or vgtray processes are running.'
         return
     }
     foreach ($proc in $targets) {
@@ -195,9 +206,9 @@ function Stop-RiotProcesses {
             } else {
                 Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue
             }
-            Write-Info "Cerrado: $procName ($procId)"
+            Write-Info "Closed: $procName ($procId)"
         } catch {
-            Write-WarnLine "No se pudo cerrar $procName : $($_.Exception.Message)"
+            Write-WarnLine "Could not close $procName : $($_.Exception.Message)"
         }
     }
 
@@ -205,7 +216,7 @@ function Stop-RiotProcesses {
     do {
         $left = @(Get-TargetProcesses)
         if ($left.Count -eq 0) {
-            Write-Ok 'Procesos de Riot y League cerrados.'
+            Write-Ok 'Riot and League processes closed.'
             return
         }
         Start-Sleep -Milliseconds 500
@@ -214,7 +225,7 @@ function Stop-RiotProcesses {
     $still = @(Get-TargetProcesses | ForEach-Object {
         try { $_.ProcessName } catch { $null }
     } | Where-Object { $_ } | Select-Object -Unique)
-    throw "Siguen abiertos procesos de Riot o League: $($still -join ', '). Cierralos y vuelve a ejecutar el script."
+    throw "Riot or League processes are still running: $($still -join ', '). Close them and run the script again."
 }
 
 function Backup-CurrentState {
@@ -223,7 +234,7 @@ function Backup-CurrentState {
     if (Test-Path -LiteralPath $savedDir) {
         $savedDir = "C:\Program Files\Riot Vanguard.bak-$stamp-$PID"
     }
-    Write-Info "Guardando copia de la instalacion actual en $savedDir ..."
+    Write-Info "Saving a copy of the current installation to $savedDir ..."
     New-Item -ItemType Directory -Path $savedDir -ErrorAction Stop | Out-Null
     if (Test-Path -LiteralPath $InstallDir) {
         Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue |
@@ -237,13 +248,13 @@ function Backup-CurrentState {
             $result = Invoke-Native -FilePath $reg -ArgumentList @('export', "HKLM\SYSTEM\CurrentControlSet\Services\$name", $out, '/y', '/reg:64')
             Write-NativeResult $result
             if ($result.ExitCode -ne 0) {
-                throw "No se pudo exportar el registro actual de $name (codigo $($result.ExitCode))."
+                throw "Could not export the current registry for $name (code $($result.ExitCode))."
             }
         } else {
-            Write-Info "No hay clave de registro de $name que exportar."
+            Write-Info "There is no $name registry key to export."
         }
     }
-    Write-Ok "Copia guardada en $savedDir"
+    Write-Ok "Backup saved to $savedDir"
     return $savedDir
 }
 
@@ -294,17 +305,17 @@ function Restore-Vgk {
 
     if ($query.State -ne 'missing' -or $keyExists) {
         if (Test-VgkConfigOk) {
-            Write-Ok 'vgk ya existe con la configuracion correcta. No se recrea.'
+            Write-Ok 'vgk already exists with the correct configuration. It is not recreated.'
             return
         }
-        Write-WarnLine 'vgk existe, pero su configuracion no coincide con el backup. Se corrige sin borrarlo.'
+        Write-WarnLine 'vgk exists, but its configuration does not match the backup. It is corrected without deleting it.'
         if ($DryRun) {
-            Write-Info 'DryRun: se corregiria la configuracion de vgk.'
+            Write-Info 'DryRun: the vgk configuration would be corrected.'
             return
         }
         if ($haveBackup) {
             $code = Import-RegFile $backupFile
-            if ($code -ne 0) { Write-WarnLine "La importacion del backup de vgk devolvio $code." }
+            if ($code -ne 0) { Write-WarnLine "Importing the vgk backup returned $code." }
         }
         if (-not (Test-VgkConfigOk)) {
             Set-VgkMinifilterValues
@@ -313,50 +324,50 @@ function Restore-Vgk {
             Write-NativeResult $cfg
         }
         if (Test-VgkConfigOk) {
-            Write-Ok 'Configuracion de vgk corregida.'
+            Write-Ok 'vgk configuration corrected.'
             $script:Changed = $true
             $script:NeedsReboot = $true
         } else {
-            throw 'vgk existe, pero no se pudo dejar con la configuracion del backup.'
+            throw 'vgk exists, but it could not be set to the backup configuration.'
         }
         return
     }
 
-    Write-Info 'vgk no esta instalado. Se restaura.'
+    Write-Info 'vgk is not installed. Restoring it.'
     if ($DryRun) {
         if ($haveBackup) {
-            Write-Info "DryRun: se crearia vgk y se importaria $backupFile"
+            Write-Info "DryRun: vgk would be created and $backupFile would be imported"
         } else {
-            Write-Info 'DryRun: no hay backup de vgk; se crearia con sc.exe y los valores de minifiltro conocidos.'
+            Write-Info 'DryRun: there is no vgk backup; vgk would be created with sc.exe and the known minifilter values.'
         }
         return
     }
 
     $created = $false
     if ($haveBackup) {
-        Write-Info "Importando backup de vgk: $backupFile"
+        Write-Info "Importing vgk backup: $backupFile"
         $importCode = Import-RegFile $backupFile
         $afterImport = Get-ServiceQuery 'vgk'
         if ($importCode -eq 0 -and $afterImport.State -ne 'missing' -and (Test-VgkConfigOk)) {
-            Write-Ok 'vgk restaurado desde el backup del registro.'
+            Write-Ok 'vgk restored from the registry backup.'
             $created = $true
         } else {
-            Write-WarnLine 'La importacion sola no dejo el servicio vgk registrado. Se crea con sc.exe y se vuelve a importar.'
+            Write-WarnLine 'The import alone did not register the vgk service. It is created with sc.exe and imported again.'
         }
     } else {
-        Write-WarnLine "No se encontro $backupFile. Se usa la creacion de respaldo."
+        Write-WarnLine "Could not find $backupFile. Using the fallback creation."
     }
 
     if (-not $created) {
         $createCode = New-VgkService
         $afterCreate = Get-ServiceQuery 'vgk'
         if ($createCode -ne 0 -and $afterCreate.State -eq 'missing') {
-            throw "No se pudo crear vgk (codigo $createCode)."
+            throw "Could not create vgk (code $createCode)."
         }
         if ($haveBackup) {
             $importCode = Import-RegFile $backupFile
             if ($importCode -ne 0) {
-                Write-WarnLine "No se pudo importar el backup de vgk (codigo $importCode). Se aplican los valores conocidos."
+                Write-WarnLine "Could not import the vgk backup (code $importCode). Applying the known values."
                 Set-VgkMinifilterValues
             }
         } else {
@@ -365,20 +376,20 @@ function Restore-Vgk {
     }
 
     if (-not (Test-Path -LiteralPath $VgkKey)) {
-        throw 'Tras la restauracion, la clave de registro de vgk sigue sin existir.'
+        throw 'After the restore, the vgk registry key still does not exist.'
     }
     if (-not (Test-VgkConfigOk)) {
-        Write-WarnLine 'vgk quedo creado, pero faltan valores. Se completan los del backup.'
+        Write-WarnLine 'vgk was created, but some values are missing. Filling in the backup values.'
         Set-VgkMinifilterValues
     }
     if (-not (Test-VgkConfigOk)) {
-        throw 'vgk no quedo con Type=1, Start=1, ImagePath, Group e Instances esperados.'
+        throw 'vgk did not end up with the expected Type=1, Start=1, ImagePath, Group, and Instances.'
     }
     $final = Get-ServiceQuery 'vgk'
     if ($final.State -eq 'missing') {
-        throw 'El registro de vgk existe, pero el servicio no esta registrado. Reinicia y vuelve a ejecutar el script.'
+        throw 'The vgk registry key exists, but the service is not registered. Restart and run the script again.'
     }
-    Write-Ok 'vgk restaurado.'
+    Write-Ok 'vgk restored.'
     $script:Changed = $true
     $script:NeedsReboot = $true
 }
@@ -386,12 +397,12 @@ function Restore-Vgk {
 function Restore-VgcIfMissing {
     $query = Get-ServiceQuery 'vgc'
     if ($query.State -ne 'missing') {
-        Write-Ok 'El servicio vgc ya existe; no se recrea.'
+        Write-Ok 'The vgc service already exists; it is not recreated.'
         return
     }
-    Write-Info 'vgc no esta instalado. Se restaura.'
+    Write-Info 'vgc is not installed. Restoring it.'
     if ($DryRun) {
-        Write-Info 'DryRun: se restauraria vgc.'
+        Write-Info 'DryRun: vgc would be restored.'
         return
     }
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
@@ -411,35 +422,35 @@ function Restore-VgcIfMissing {
     }
     $after = Get-ServiceQuery 'vgc'
     if ($after.State -eq 'missing') {
-        throw 'No se pudo restaurar el servicio vgc.'
+        throw 'Could not restore the vgc service.'
     }
-    Write-Ok 'vgc restaurado.'
+    Write-Ok 'vgc restored.'
     $script:Changed = $true
 }
 
 function Set-VgcDemand {
     $start = Get-RegValue $VgcKey 'Start'
     if ($start -eq 3) {
-        Write-Ok 'vgc ya esta en inicio bajo demanda (Start=3).'
+        Write-Ok 'vgc is already set to demand start (Start=3).'
         return
     }
     if ($DryRun) {
-        Write-Info "DryRun: vgc tiene Start=$start; se cambiaria a demanda (Start=3)."
+        Write-Info "DryRun: vgc has Start=$start; it would be changed to demand start (Start=3)."
         return
     }
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
     $result = Invoke-Native -FilePath $sc -ArgumentList @('config', 'vgc', 'start=', 'demand')
     Write-NativeResult $result
     if ($result.ExitCode -ne 0) {
-        throw "No se pudo configurar vgc como inicio bajo demanda (codigo $($result.ExitCode))."
+        throw "Could not set vgc to demand start (code $($result.ExitCode))."
     }
-    Write-Ok 'vgc configurado como inicio bajo demanda.'
+    Write-Ok 'vgc set to demand start.'
     $script:Changed = $true
 }
 
 function Show-FinalStatus {
     Write-Host ''
-    Write-Host '=== Resultado ==='
+    Write-Host '=== Result ==='
     $vgk = Get-ServiceQuery 'vgk'
     $vgc = Get-ServiceQuery 'vgc'
     $vgkPresent = Test-Path -LiteralPath $VgkKey
@@ -449,11 +460,11 @@ function Show-FinalStatus {
     $vgkImageValue = Get-RegValue $VgkKey 'ImagePath'
     $vgcStart = Get-RegValue $VgcKey 'Start'
 
-    Write-Info "vgk registro presente: $vgkPresent"
-    Write-Info "vgk configuracion correcta: $vgkOk (Type=$vgkType Start=$vgkStart ImagePath=$vgkImageValue)"
-    Write-Info "vgk estado: $($vgk.State)"
-    Write-Info "vgc estado: $($vgc.State)"
-    Write-Info "vgc Start=$vgcStart (3 = bajo demanda)"
+    Write-Info "vgk registry present: $vgkPresent"
+    Write-Info "vgk configuration correct: $vgkOk (Type=$vgkType Start=$vgkStart ImagePath=$vgkImageValue)"
+    Write-Info "vgk state: $($vgk.State)"
+    Write-Info "vgc state: $($vgc.State)"
+    Write-Info "vgc Start=$vgcStart (3 = demand start)"
 
     $vgkRunning = ($vgk.State -eq 'running')
     if ($vgkPresent -and -not $vgkRunning) {
@@ -461,48 +472,55 @@ function Show-FinalStatus {
     }
 
     if ($script:Failed) {
-        Write-ErrLine 'La reparacion no se ha completado. Revisa el error anterior.'
+        Write-ErrLine 'The repair did not complete. Review the error above.'
         return
     }
 
     if ($DryRun) {
-        Write-WarnLine 'DryRun: no se ha cambiado nada.'
+        Write-WarnLine 'DryRun: nothing was changed.'
         if ($vgkPresent -and -not $vgkRunning) {
-            Write-WarnLine 'vgk esta instalado pero no esta en ejecucion. Hace falta reiniciar Windows para cargarlo.'
+            Write-WarnLine 'vgk is installed but not running. Windows must be restarted to load it.'
         }
         return
     }
 
     if (-not $vgkPresent) {
-        Write-ErrLine 'vgk sigue sin estar en el registro.'
+        Write-ErrLine 'vgk is still missing from the registry.'
         $script:Failed = $true
         return
     }
 
     if ($script:NeedsReboot) {
-        Write-WarnLine 'Hace falta reiniciar Windows. vgk se carga al arrancar el sistema.'
-        Write-WarnLine 'Despues del reinicio, abre League of Legends.'
+        Write-WarnLine 'A Windows restart is required. vgk loads when the system starts.'
+        Write-WarnLine 'After the restart, open League of Legends.'
     } elseif ($vgkRunning) {
-        Write-Ok 'vgk esta en ejecucion.'
+        Write-Ok 'vgk is running.'
     }
 
     if ($vgkRunning -and ($vgc.Text -match '59' -or $vgc.ServiceExit -eq 59)) {
-        Write-WarnLine 'vgk ya esta cargado, pero vgc sigue con el codigo 59 (VAN 59).'
-        Write-WarnLine 'Reinstala Riot Vanguard de forma oficial:'
-        Write-WarnLine '  1. Desinstala Riot Vanguard desde Configuracion > Aplicaciones.'
-        Write-WarnLine '  2. Reinicia Windows.'
-        Write-WarnLine '  3. Abre el cliente de Riot / League of Legends para que vuelva a instalar Vanguard.'
+        Write-WarnLine 'vgk is loaded, but vgc still reports code 59 (VAN 59).'
+        Write-WarnLine 'Reinstall Riot Vanguard using the official method:'
+        Write-WarnLine '  1. Uninstall Riot Vanguard from Settings > Apps.'
+        Write-WarnLine '  2. Restart Windows.'
+        Write-WarnLine '  3. Open the Riot Client / League of Legends so it reinstalls Vanguard.'
     } elseif ($vgkRunning) {
-        Write-Ok 'Si League of Legends sigue mostrando VAN 59, desinstala Riot Vanguard desde Aplicaciones y abre el cliente de Riot para que lo reinstale.'
+        Write-Ok 'If League of Legends still shows VAN 59, uninstall Riot Vanguard from Apps and open the Riot Client so it reinstalls Vanguard.'
     } else {
-        Write-Info 'Si despues de reiniciar vgk existe pero VAN 59 continua:'
-        Write-Info '  1. Desinstala Riot Vanguard desde Configuracion > Aplicaciones.'
-        Write-Info '  2. Reinicia Windows.'
-        Write-Info '  3. Abre el cliente de Riot / League of Legends para que vuelva a instalar Vanguard.'
+        Write-Info 'If after the restart vgk exists but VAN 59 continues:'
+        Write-Info '  1. Uninstall Riot Vanguard from Settings > Apps.'
+        Write-Info '  2. Restart Windows.'
+        Write-Info '  3. Open the Riot Client / League of Legends so it reinstalls Vanguard.'
     }
 }
 
-# --- elevacion ---
+# --- list, no elevation ---
+$catalog = Get-VanCatalog
+if ($List) {
+    Show-VanList $catalog
+    exit 0
+}
+
+# --- elevation ---
 $isAdmin = Test-IsAdmin
 if (-not $isAdmin -and -not $DryRun) {
     $self = $PSCommandPath
@@ -515,11 +533,13 @@ if (-not $isAdmin -and -not $DryRun) {
     if ($Reboot) { $argList += '-Reboot' }
     if ($NoPause) { $argList += '-NoPause' }
     if ($BackupDir) { $argList += '-BackupDir'; $argList += ('"{0}"' -f $BackupDir) }
+    if ($Code) { $argList += '-Code'; $argList += ('"{0}"' -f $Code) }
+    if ($Name) { $argList += '-Name'; $argList += ('"{0}"' -f $Name) }
     try {
         Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null
         exit 0
     } catch {
-        Write-ErrLine "No se pudo elevar el script: $($_.Exception.Message)"
+        Write-ErrLine "Could not elevate the script: $($_.Exception.Message)"
         exit 1
     }
 }
@@ -541,7 +561,7 @@ try {
     Start-Transcript -Path $logFile -Force | Out-Null
     $script:TranscriptStarted = $true
 } catch {
-    Write-WarnLine "No se pudo iniciar el registro de la sesion: $($_.Exception.Message)"
+    Write-WarnLine "Could not start the session transcript: $($_.Exception.Message)"
 }
 
 try {
@@ -549,38 +569,67 @@ try {
     Write-Info "Admin=$isAdmin DryRun=$DryRun BackupDir=$BackupDir"
     Write-Info "Log: $logFile"
 
-    if (-not $isAdmin -and $DryRun) {
-        Write-WarnLine 'DryRun sin administrador: solo lectura. No se cambia nada.'
+    $selected = $null
+    $selectionReason = ''
+    $runRepair = $true
+    if ($Code -or $Name) {
+        $raw = if ($Code) { $Code } else { $Name }
+        $id = Resolve-VanId $raw
+        $selected = Find-VanEntry $catalog $id
+        if (-not $selected) { throw "Unrecognized VAN code: $raw. Use -List to see the codes." }
+        $selectionReason = "specified by the user: $raw"
+    } else {
+        $detected = Get-DetectedVan $catalog
+        $selectionReason = $detected.Reason
+        if ($detected.Id) { $selected = Find-VanEntry $catalog $detected.Id }
     }
 
+    if ($selected) {
+        Write-Info "Code: $($selected.Title) ($selectionReason)"
+        $runRepair = [bool]$selected.RepairServices
+        $vgkNow = Get-ServiceQuery 'vgk'
+        if (-not $runRepair -and $vgkNow.State -eq 'missing') {
+            Write-WarnLine 'vgk is not installed. The service repair is also applied.'
+            $runRepair = $true
+        }
+    } else {
+        Write-WarnLine "Could not infer the code ($selectionReason). Running the generic repair and all checks."
+        $runRepair = $true
+    }
+
+    if (-not $isAdmin -and $DryRun) {
+        Write-WarnLine 'DryRun without administrator rights: read-only. Nothing is changed.'
+    }
+
+    if ($runRepair) {
     foreach ($file in @('vgc.exe', 'vgk.sys')) {
         $path = Join-Path $InstallDir $file
         $sig = Test-RiotSignature $path
         if (-not $sig.Ok) {
-            throw "La firma de Riot Games de $file no es valida o el archivo falta. $($sig.Detail)"
+            throw "The Riot Games signature of $file is not valid or the file is missing. $($sig.Detail)"
         }
-        Write-Ok "OK: $file (firma de Riot Games valida)"
+        Write-Ok "OK: $file (valid Riot Games signature)"
     }
 
     $vgkBefore = Get-ServiceQuery 'vgk'
     $vgcBefore = Get-ServiceQuery 'vgc'
-    Write-Info "Estado inicial vgk: $($vgkBefore.State)"
-    Write-Info "Estado inicial vgc: $($vgcBefore.State)"
+    Write-Info "Initial vgk state: $($vgkBefore.State)"
+    Write-Info "Initial vgc state: $($vgcBefore.State)"
 
     if (-not $DryRun) {
         Stop-RiotProcesses
         $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
         $stop = Invoke-Native -FilePath $sc -ArgumentList @('stop', 'vgc')
         if ($stop.ExitCode -eq 0) {
-            Write-Info 'vgc detenido.'
+            Write-Info 'vgc stopped.'
         } else {
-            Write-Info "sc stop vgc no era necesario o no se pudo detener (codigo $($stop.ExitCode)). Se continua."
+            Write-Info "sc stop vgc was not needed or could not stop it (code $($stop.ExitCode)). Continuing."
         }
         $null = Backup-CurrentState
     } else {
         $targets = @(Get-TargetProcesses)
-        Write-Info "DryRun: procesos de Riot/League abiertos: $($targets.Count). No se cierran."
-        Write-Info 'DryRun: no se crea la copia de la instalacion.'
+        Write-Info "DryRun: open Riot/League processes: $($targets.Count). They are not closed."
+        Write-Info 'DryRun: the installation backup is not created.'
     }
 
     Restore-Vgk
@@ -590,31 +639,43 @@ try {
     if (-not $DryRun) {
         $vgcNow = Get-ServiceQuery 'vgc'
         if ($vgcNow.State -eq 'running') {
-            Write-Ok 'vgc ya esta en ejecucion.'
+            Write-Ok 'vgc is already running.'
         } elseif ($vgcNow.State -ne 'missing') {
             $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
             $start = Invoke-Native -FilePath $sc -ArgumentList @('start', 'vgc')
             Write-NativeResult $start
             if ($start.ExitCode -ne 0) {
-                Write-WarnLine "vgc no ha arrancado ahora (codigo $($start.ExitCode)). Es normal si vgk aun no se ha cargado; se carga al reiniciar."
+                Write-WarnLine "vgc did not start now (code $($start.ExitCode)). This is normal if vgk has not loaded yet; it loads on restart."
             } else {
-                Write-Ok 'vgc iniciado.'
+                Write-Ok 'vgc started.'
             }
         }
+    }
+    } else {
+        Write-Info 'This code is not repaired by changing services. Processes are not closed and Vanguard is not modified.'
+    }
+
+    if ($selected) {
+        Show-VanGuidance $selected
+        Invoke-VanCheck @($selected.Checks)
+    } else {
+        Write-Host ''
+        Write-Host '=== General checks ==='
+        Invoke-VanCheck @('services', 'signatures', 'windows', 'secureboot', 'tpm', 'hvci', 'time', 'drives', 'vm', 'crashdump', 'killer', 'oemdrivers', 'bootstatus')
     }
 } catch {
     $script:Failed = $true
     Write-ErrLine "ERROR: $($_.Exception.Message)"
 } finally {
-    try { Show-FinalStatus } catch { Write-ErrLine "No se pudo mostrar el resultado: $($_.Exception.Message)" }
+    try { Show-FinalStatus } catch { Write-ErrLine "Could not show the result: $($_.Exception.Message)" }
 }
 
 $doReboot = $false
 if ($Reboot -and -not $DryRun -and -not $script:Failed -and $isAdmin) {
-    $answer = Read-Host 'Reiniciar Windows ahora? (S/N)'
-    if ($answer -match '^[sSyY]') { $doReboot = $true }
+    $answer = Read-Host 'Restart Windows now? (Y/N)'
+    if ($answer -match '^[yY]') { $doReboot = $true }
 } elseif ($Reboot -and $DryRun) {
-    Write-Info 'DryRun: no se pregunta por el reinicio y no se reinicia.'
+    Write-Info 'DryRun: the restart is not offered and Windows is not restarted.'
 }
 
 if ($script:TranscriptStarted) {
@@ -622,12 +683,12 @@ if ($script:TranscriptStarted) {
 }
 
 if ($doReboot) {
-    Write-WarnLine 'Reiniciando en 10 segundos...'
-    shutdown.exe /r /t 10 /c "Reinicio tras reparar Riot Vanguard"
+    Write-WarnLine 'Restarting in 10 seconds...'
+    shutdown.exe /r /t 10 /c "Restart after repairing Riot Vanguard"
 }
 
 if (-not $NoPause -and -not $DryRun) {
-    try { Read-Host 'Pulsa Enter para salir' | Out-Null } catch { }
+    try { Read-Host 'Press Enter to exit' | Out-Null } catch { }
 }
 
 if ($script:Failed) { exit 1 }

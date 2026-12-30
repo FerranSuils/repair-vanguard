@@ -1,10 +1,10 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Diagnostica el estado de Riot Vanguard (servicios, driver, registro, archivos).
+    Diagnoses the state of Riot Vanguard (services, driver, registry, files).
 .DESCRIPTION
-    Genera un log completo en el escritorio y clasifica el estado de la instalacion.
-    Ejecutar como Administrador.
+    Writes a full log on the desktop and classifies the installation state.
+    Run as Administrator.
 #>
 [CmdletBinding()]
 param()
@@ -18,13 +18,13 @@ $fallos = @()
 $dirVanguard = "C:\Program Files\Riot Vanguard"
 $instalacionAusente = -not (Test-Path $dirVanguard)
 
-Write-LogEntry "Iniciando diagnostico de Riot Vanguard" -LogFile $logFile
+Write-LogEntry "Starting Riot Vanguard diagnostics" -LogFile $logFile
 if ($instalacionAusente) {
-    Write-LogEntry "Vanguard NO esta instalado (falta $dirVanguard): los avisos de abajo son el estado esperado despues de desinstalar-completo.ps1, no una instalacion corrupta" -Nivel WARN -LogFile $logFile
+    Write-LogEntry "Vanguard is NOT installed (missing $dirVanguard): the warnings below are the expected state after desinstalar-completo.ps1, not a corrupted installation" -Nivel WARN -LogFile $logFile
 }
 
-# --- Servicios y driver ---
-Write-LogEntry "--- Servicios ---" -LogFile $logFile
+# --- Services and driver ---
+Write-LogEntry "--- Services ---" -LogFile $logFile
 foreach ($svc in "vgc", "vgk") {
     $query = & sc.exe query $svc 2>&1
     $qc = & sc.exe qc $svc 2>&1
@@ -34,33 +34,33 @@ foreach ($svc in "vgc", "vgk") {
     $qc | ForEach-Object { Write-LogEntry "  $_" -LogFile $logFile }
     $enEjecucion = [bool]($query -match "RUNNING")
     if ($enEjecucion) {
-        Write-LogEntry "Servicio '$svc': en ejecucion" -Nivel OK -LogFile $logFile
+        Write-LogEntry "Service '$svc': running" -Nivel OK -LogFile $logFile
     } elseif ($svc -eq "vgc") {
-        Write-LogEntry "Servicio 'vgc' parado: normal (inicio bajo demanda, arranca solo al jugar una partida)" -Nivel WARN -LogFile $logFile
+        Write-LogEntry "Service 'vgc' stopped: normal (demand start, starts only when a match is played)" -Nivel WARN -LogFile $logFile
     } elseif (-not $instalacionAusente) {
-        $fallos += "Driver 'vgk' NO esta en ejecucion (ejecuta: sc start vgk)"
-        Write-LogEntry "Driver 'vgk' NO en ejecucion" -Nivel ERROR -LogFile $logFile
+        $fallos += "Driver 'vgk' is NOT running (run: sc start vgk)"
+        Write-LogEntry "Driver 'vgk' is NOT running" -Nivel ERROR -LogFile $logFile
     } else {
-        Write-LogEntry "Driver 'vgk' ausente: esperado tras desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile
+        Write-LogEntry "Driver 'vgk' missing: expected after desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile
     }
 }
 
-# --- Registro ---
-Write-LogEntry "--- Registro ---" -LogFile $logFile
+# --- Registry ---
+Write-LogEntry "--- Registry ---" -LogFile $logFile
 $regVgc = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\vgc" -ErrorAction SilentlyContinue
 $regVgk = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\vgk" -ErrorAction SilentlyContinue
 if ($regVgc) { Write-LogEntry "vgc Start=$($regVgc.Start) ImagePath=$($regVgc.ImagePath)" -LogFile $logFile }
-elseif ($instalacionAusente) { Write-LogEntry "Clave de registro de 'vgc' ausente: esperado tras desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile }
-else { $fallos += "Falta la clave de registro HKLM\...\Services\vgc" }
+elseif ($instalacionAusente) { Write-LogEntry "Registry key for 'vgc' missing: expected after desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile }
+else { $fallos += "Missing registry key HKLM\...\Services\vgc" }
 if ($regVgk) { Write-LogEntry "vgk Start=$($regVgk.Start) ImagePath=$($regVgk.ImagePath)" -LogFile $logFile }
-elseif ($instalacionAusente) { Write-LogEntry "Clave de registro de 'vgk' ausente: esperado tras desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile }
-else { $fallos += "Falta la clave de registro HKLM\...\Services\vgk" }
+elseif ($instalacionAusente) { Write-LogEntry "Registry key for 'vgk' missing: expected after desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile }
+else { $fallos += "Missing registry key HKLM\...\Services\vgk" }
 $regRiot = Get-ItemProperty "HKLM:\SOFTWARE\Riot Games\Riot Vanguard" -ErrorAction SilentlyContinue
-if ($regRiot) { Write-LogEntry "Riot Vanguard (SOFTWARE): presente" -LogFile $logFile }
-else { Write-LogEntry "Riot Vanguard (SOFTWARE): no encontrado" -Nivel WARN -LogFile $logFile }
+if ($regRiot) { Write-LogEntry "Riot Vanguard (SOFTWARE): present" -LogFile $logFile }
+else { Write-LogEntry "Riot Vanguard (SOFTWARE): not found" -Nivel WARN -LogFile $logFile }
 
-# --- Archivos ---
-Write-LogEntry "--- Archivos ---" -LogFile $logFile
+# --- Files ---
+Write-LogEntry "--- Files ---" -LogFile $logFile
 $archivos = @{
     "vgc.exe"            = "C:\Program Files\Riot Vanguard\vgc.exe"
     "vgk.sys"            = "C:\Program Files\Riot Vanguard\vgk.sys"
@@ -70,44 +70,48 @@ $archivosFaltan = @()
 foreach ($par in $archivos.GetEnumerator()) {
     $existe = Test-Path $par.Value
     $tam = if ($existe) { (Get-Item $par.Value).Length } else { 0 }
-    Write-LogEntry "$($par.Key): existe=$existe tamano=$tam" -LogFile $logFile
+    Write-LogEntry "$($par.Key): exists=$existe size=$tam" -LogFile $logFile
     if (-not $existe -or $tam -eq 0) { $archivosFaltan += $par.Key }
 }
 if ($instalacionAusente) {
-    Write-LogEntry "Archivos de Vanguard ausentes: esperado tras desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile
+    Write-LogEntry "Vanguard files missing: expected after desinstalar-completo.ps1" -Nivel WARN -LogFile $logFile
 } elseif ($archivosFaltan.Count -gt 0) {
-    $fallos += "Archivos corruptos/ausentes: $($archivosFaltan -join ', ')"
+    $fallos += "Corrupt or missing files: $($archivosFaltan -join ', ')"
 }
 
-# --- Entrada de desinstalacion ---
-Write-LogEntry "--- Entrada de desinstalacion ---" -LogFile $logFile
+# --- Uninstall entry ---
+Write-LogEntry "--- Uninstall entry ---" -LogFile $logFile
 $uninstall = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
     Where-Object { $_.DisplayName -like "*Vanguard*" }
 if ($uninstall) { Write-LogEntry "UninstallString: $($uninstall.UninstallString)" -LogFile $logFile }
-else { Write-LogEntry "Sin entrada de desinstalacion registrada" -Nivel WARN -LogFile $logFile }
+else { Write-LogEntry "No uninstall entry registered" -Nivel WARN -LogFile $logFile }
 
 # --- IFEO ---
 Write-LogEntry "--- IFEO ---" -LogFile $logFile
 $ifeo = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" -Name DevOverrideEnable -ErrorAction SilentlyContinue
 if ($ifeo) { Write-LogEntry "DevOverrideEnable=$($ifeo.DevOverrideEnable)" -LogFile $logFile }
-else { Write-LogEntry "DevOverrideEnable no definido (correcto)" -Nivel OK -LogFile $logFile }
+else { Write-LogEntry "DevOverrideEnable not set (OK)" -Nivel OK -LogFile $logFile }
 
 # --- Secure Boot ---
 Write-LogEntry "--- Secure Boot ---" -LogFile $logFile
-$sb = & Confirm-SecureBootUEFI 2>&1
-Write-LogEntry "Confirm-SecureBootUEFI: $sb" -LogFile $logFile
+try {
+    $sb = Confirm-SecureBootUEFI -ErrorAction Stop
+    Write-LogEntry "Confirm-SecureBootUEFI: $sb" -LogFile $logFile
+} catch {
+    Write-LogEntry "Confirm-SecureBootUEFI: could not be checked (access denied or administrator rights are required, or the system is not UEFI)" -Nivel WARN -LogFile $logFile
+}
 
-# --- Clasificacion final ---
-Write-LogEntry "--- RESULTADO ---" -LogFile $logFile
+# --- Final classification ---
+Write-LogEntry "--- RESULT ---" -LogFile $logFile
 if ($instalacionAusente) {
-    $fallos += "Vanguard no esta instalado (ejecuta scripts/instalar-vanguard.ps1 despues de reiniciar)"
+    $fallos += "Vanguard is not installed (run scripts/instalar-vanguard.ps1 after restarting)"
 }
 if ($fallos.Count -eq 0) {
-    Write-LogEntry "Instalacion de Vanguard en estado correcto. Log: $logFile" -Nivel OK
+    Write-LogEntry "Vanguard installation is in a correct state. Log: $logFile" -Nivel OK
     exit 0
 } else {
-    Write-LogEntry "Problemas detectados ($($fallos.Count)):" -Nivel ERROR -LogFile $logFile
+    Write-LogEntry "Problems detected ($($fallos.Count)):" -Nivel ERROR -LogFile $logFile
     $fallos | ForEach-Object { Write-LogEntry "  - $_" -Nivel ERROR -LogFile $logFile }
-    Write-LogEntry "Log completo: $logFile" -LogFile $logFile
+    Write-LogEntry "Full log: $logFile" -LogFile $logFile
     exit 2
 }

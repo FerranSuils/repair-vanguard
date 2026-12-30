@@ -1,10 +1,10 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Exporta (backup) las claves de registro usadas por Riot Vanguard.
+    Exports (backs up) the registry keys used by Riot Vanguard.
 .DESCRIPTION
-    Guarda .reg de vgc, vgk y Riot Games\Vanguard en el escritorio antes de manipularlas.
-    Ejecutar como Administrador.
+    Saves .reg files for vgc, vgk, and Riot Games\Vanguard on the desktop before changing them.
+    Run as Administrator.
 #>
 [CmdletBinding()]
 param()
@@ -25,11 +25,11 @@ foreach ($clave in $claves) {
     if ($LASTEXITCODE -eq 0) {
         Write-LogEntry "Backup OK: $clave -> $destino" -Nivel OK
     } elseif (-not (Test-Path ($clave -replace '^(HKLM|HKCU|HKU)\\', '$1:\'))) {
-        Write-LogEntry "Clave ausente (normal en instalaciones actuales, no hay nada que respaldar): $clave" -Nivel WARN
+        Write-LogEntry "Key missing (normal on current installations, nothing to back up): $clave" -Nivel WARN
     } else {
-        Write-LogEntry "Backup FALLIDO (la clave existe pero no se pudo exportar): $clave" -Nivel ERROR
+        Write-LogEntry "Backup FAILED (the key exists but could not be exported): $clave" -Nivel ERROR
         $fallo = $true
     }
 }
-if (-not $fallo) { Write-LogEntry "Backup completo en: $backupDir" -Nivel OK }
+if (-not $fallo) { Write-LogEntry "Backup complete in: $backupDir" -Nivel OK }
 exit $(if ($fallo) { 2 } else { 0 })

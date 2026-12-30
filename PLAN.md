@@ -1,105 +1,105 @@
-# Plan: Reparación de instalación de Riot Vanguard y revisión de bans
+# Plan: Repair a Riot Vanguard installation and review bans
 
-**Objetivo:** en un PC con Windows, reparar instalaciones corruptas, a medias o forzadas de Riot Vanguard
-(servicios `vgc` / `vgk`), y analizar/revertir los elementos del sistema que provocan detecciones
-por bots/hacks y bans en League of Legends.
+**Goal:** on a Windows PC, repair corrupted, partial, or forced Riot Vanguard installations
+(services `vgc` / `vgk`), and review system items that can cause bot/hack detections
+and bans in League of Legends.
 
-> Aviso importante: un ban ya emitido por Riot solo se levanta con una revisión de soporte
-> (fase 5). El plan limpia el sistema para que la detección sea justa y evita bans futuros,
-> pero no puede forzar el desbanneo desde el cliente.
+> Important: a ban already issued by Riot can only be lifted by a support review
+> (phase 5). This plan cleans the system so detection is fair and helps avoid future bans,
+> but it cannot force an unban from the client.
 
 ---
 
-## Fase 0 — Preparación y seguridad
+## Phase 0 - Preparation and safety
 
-1. **Crear un punto de restauración** (PowerShell como Administrador):
+1. **Create a restore point** (PowerShell as Administrator):
    ```powershell
    Checkpoint-Computer -Description "antes-reparar-vanguard" -RestorePointType MODIFY_SETTINGS
    ```
-2. **Exportar las claves de registro** que se van a tocar (backup):
+2. **Export the registry keys** that will be changed (backup):
    ```powershell
    reg export "HKLM\SYSTEM\CurrentControlSet\Services\vgc" "$env:USERPROFILE\Desktop\vgc.reg" /y
    reg export "HKLM\SYSTEM\CurrentControlSet\Services\vgk" "$env:USERPROFILE\Desktop\vgk.reg" /y
    reg export "HKLM\SOFTWARE\Riot Games\Riot Vanguard" "$env:USERPROFILE\Desktop\riot-vanguard.reg" /y
    ```
-3. **Cerrar todo lo de Riot**: cliente LoL, RiotClientServices, vgtray, vgk.
-4. Anotar la **versión actual de Vanguard** (tray icon o `C:\Program Files\Riot Vanguard`)
-   y la versión del cliente de LoL, para poder reinstalar la correcta.
+3. **Close everything from Riot**: LoL client, RiotClientServices, vgtray, vgk.
+4. Note the **current Vanguard version** (tray icon or `C:\Program Files\Riot Vanguard`)
+   and the LoL client version, so the correct one can be reinstalled.
 
 ---
 
-## Fase 1 — Diagnóstico del estado actual
+## Phase 1 - Diagnose the current state
 
-Ejecutar y guardar la salida (sirve para decidir qué fase aplicar):
+Run and save the output (it decides which phase to apply):
 
 ```powershell
-# Estado de los servicios/driver
+# Service/driver state
 sc.exe query vgc
 sc.exe query vgk
 sc.exe qc vgc
 sc.exe qc vgk
 
-# ¿Qué arranque tiene? (2=auto, 3=manual, 4=deshabilitado)
+# What start type does it have? (2=auto, 3=manual, 4=disabled)
 Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\vgc" | Select-Object Start, ImagePath
 Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\vgk" | Select-Object Start, ImagePath
 
-# Archivos presentes
+# Files present
 Test-Path "C:\Program Files\Riot Vanguard\vgc.exe"
 Test-Path "C:\Program Files\Riot Vanguard\vgk.sys"
 Test-Path "C:\Windows\System32\drivers\vgk.sys"
 
-# Entrada de desinstalación
+# Uninstall entry
 Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" |
   Where-Object { $_.DisplayName -like "*Vanguard*" } | Select-Object DisplayName, UninstallString
 
-# IFEO (conflicto con depuradores)
+# IFEO (conflict with debuggers)
 Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" -Name DevOverrideEnable -ErrorAction SilentlyContinue
 
-# Integridad del sistema
+# System integrity
 sfc /scannow
 DISM /Online /Cleanup-Image /RestoreHealth
 ```
 
-**Clasificación del fallo:**
+**Failure classification:**
 
-| Síntoma | Diagnóstico | Ir a |
+| Symptom | Diagnosis | Go to |
 |---|---|---|
-| `vgc` no existe o está en "Disabled", `vgk` arranca | Instalación a medias | Fase 2+3 |
-| `sc query vgk` dice "marked for deletion" | Desinstalación a medias | Fase 2 (paso de borrado pendiente de reinicio) |
-| Archivos `.sys`/`.exe` faltan o con tamaño 0 | Instalación corrupta | Fase 2+3 |
-| Vanguard instalado pero el cliente da error VAN-* | Conflicto de config/driver | Fase 2+3+4 |
-| Ban activo en la cuenta | Detección | Fase 5 |
+| `vgc` does not exist or is "Disabled", `vgk` starts | Partial installation | Phase 2+3 |
+| `sc query vgk` says "marked for deletion" | Partial uninstall | Phase 2 (deletion pending restart) |
+| `.sys`/`.exe` files missing or size 0 | Corrupted installation | Phase 2+3 |
+| Vanguard installed but the client shows VAN-* | Config/driver conflict | Phase 2+3+4 |
+| Active ban on the account | Detection | Phase 5 |
 
 ---
 
-## Fase 2 — Desinstalación completa y limpia
+## Phase 2 - Complete clean uninstall
 
-Orden importa: marcar los servicios para eliminación antes de borrar, y borrar el driver de `vgk` con `sc delete`
-(deja el estado "pending" hasta reinicio).
+Order matters: mark the services for deletion before deleting, and delete the `vgk` driver with `sc delete`
+(it stays "pending" until restart).
 
-**No usar `Stop-Service`**: espera a que el servicio llegue a `STOPPED`, y `vgk` (kernel driver) puede
-bloquearse indefinidamente. `sc.exe stop` devuelve `STOP_PENDING` al instante y no bloquea.
+**Do not use `Stop-Service`**: it waits until the service reaches `STOPPED`, and `vgk` (kernel driver) can
+block indefinitely. `sc.exe stop` returns `STOP_PENDING` immediately and does not block.
 
 ```powershell
-# 1) Parar y eliminar servicios (sin espera activa)
+# 1) Stop and delete services (no active wait)
 foreach ($svc in "vgc", "vgk") {
     sc.exe stop $svc
     sc.exe delete $svc
     if (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
-        Set-Service $svc -StartupType Disabled   # red de seguridad
+        Set-Service $svc -StartupType Disabled   # safety net
     }
 }
 ```
 
-`vgc` parado es normal (inicio bajo demanda, solo arranca al jugar): tratarlo como WARN, no como fallo.
-`vgk` seguirá cargado en memoria hasta reiniciar el PC.
+A stopped `vgc` is normal (demand start, it only starts when playing): treat it as WARN, not as a failure.
+`vgk` stays loaded in memory until the PC is restarted.
 
 ```powershell
-# 2) Archivos bloqueados en C:\Program Files\Riot Vanguard
-# MoveFileEx solo funciona sobre archivos (no sobre directorios) y requiere
-# MOVEFILE_DELAY_UNTIL_REBOOT = 0x4 (0x1 es MOVEFILE_REPLACE_EXISTING)
+# 2) Locked files in C:\Program Files\Riot Vanguard
+# MoveFileEx only works on files (not directories) and requires
+# MOVEFILE_DELAY_UNTIL_REBOOT = 0x4 (0x1 is MOVEFILE_REPLACE_EXISTING)
 Remove-Item "C:\Program Files\Riot Vanguard" -Recurse -Force -ErrorAction SilentlyContinue
-# si sobrevive: programar borrado al reinicio de cada archivo en uso
+# if it survives: schedule deletion on restart for each file in use
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 namespace RiotVanguard {
@@ -113,143 +113,143 @@ namespace RiotVanguard {
 ```
 
 ```powershell
-# 3) Matar procesos residuales
+# 3) Stop leftover processes
 taskkill /f /im vgtray.exe 2>$null
 taskkill /f /im vgc.exe 2>$null
 taskkill /f /im vgk.exe 2>$null
 taskkill /f /im RiotClientServices.exe 2>$null
 
-# 4) Borrar carpetas
+# 4) Delete folders
 Remove-Item "C:\Program Files\Riot Vanguard" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:ProgramData\Riot Games\Vanguard" -Recurse -Force -ErrorAction SilentlyContinue
 
-# 5) Limpiar registro (usa los .reg de backup si algo sale mal)
+# 5) Clean registry (use the backup .reg files if something goes wrong)
 Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Services\vgc" -Force -ErrorAction SilentlyContinue
 Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Services\vgk" -Force -ErrorAction SilentlyContinue
 Remove-Item "HKLM:\SOFTWARE\Riot Games\Riot Vanguard" -Force -ErrorAction SilentlyContinue
 Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" |
   Where-Object { $_.PSChildName -like "*Vanguard*" } | Remove-Item -Force
 
-# 6) Quitar vgtray del arranque
+# 6) Remove vgtray from startup
 Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Riot Vanguard" -ErrorAction SilentlyContinue
 ```
 
-**Reiniciar el PC** (obligatorio: `vgk.sys` solo se libera tras reiniciar).
+**Restart the PC** (required: `vgk.sys` is only released after a restart).
 
 ---
 
-## Fase 3 — Instalación limpia
+## Phase 3 - Clean installation
 
-1. Descargar el instalador oficial del cliente de League of Legends desde
-   `https://leagueoflegends.com/` (nunca de terceros).
-2. El cliente instalará Vanguard automáticamente; si no, desde el propio cliente:
-   *Ajustes → Riot Client → Reparar*, o reinstalar Vanguard desde el tray.
-3. Verificar tras instalar y **reiniciar**:
+1. Download the official League of Legends client installer from
+   `https://leagueoflegends.com/` (never from third parties).
+2. The client installs Vanguard automatically; if not, from the client itself:
+   *Settings -> Riot Client -> Repair*, or reinstall Vanguard from the tray.
+3. Verify after installing and **restart**:
    ```powershell
    sc.exe query vgk    # RUNNING
    sc.exe query vgc    # RUNNING
-   Get-Service vgc | Select-Object StartType   # Automatic (o On-Demand en Win11)
+   Get-Service vgc | Select-Object StartType   # Automatic (or On-Demand on Win11)
    ```
-4. Comprobar que el icono de Vanguard aparece en la bandeja del sistema.
+4. Check that the Vanguard icon appears in the system tray.
 
 ---
 
-## Fase 4 — Reparación de casos especiales / errores frecuentes
+## Phase 4 - Special cases / frequent errors
 
-- **Error VAN-100 / VAN-9001 (driver no cargado):** comprobar que
-  `HKLM\SYSTEM\CurrentControlSet\Services\vgk` → `Start = 0` (boot start) y
-  `vgc` → `Start = 2` (automatic). Si están mal, corregir con
-  `sc.exe config vgk start= system` / `sc.exe config vgc start= auto` y reiniciar.
-- **Conflicto con depuradores/overlays:** poner `DevOverrideEnable = 0` en
+- **Error VAN-100 / VAN-9001 (driver not loaded):** check that
+  `HKLM\SYSTEM\CurrentControlSet\Services\vgk` -> `Start = 0` (boot start) and
+  `vgc` -> `Start = 2` (automatic). If they are wrong, fix with
+  `sc.exe config vgk start= system` / `sc.exe config vgc start= auto` and restart.
+- **Conflict with debuggers/overlays:** set `DevOverrideEnable = 0` in
   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options`
-  y cerrar software de overclock/monitorización que inyecta en el kernel durante la partida.
-- **"Marked for deletion" persistente:** arrancar en modo seguro, borrar
-  `C:\Windows\System32\drivers\vgk.sys` manualmente y reiniciar.
-- **Secure Boot / virtualización:** Vanguard exige Secure Boot activado (o en Win11 admite
-  modo sin Secure Boot con desactivación de HVCI conflictivo). Verificar con
-  `msinfo32` → "Arranque seguro: Activado".
-- **Antivirus de terceros:** excluir `C:\Program Files\Riot Vanguard\` y
-  `vgk.sys` en el AV; los falsos positivos corruptan la instalación.
-- **Windows N/EDU sin Media Feature Pack** o imágenes "lite" donde falta algún componente:
-  instalar Media Feature Pack y reintentar.
+  and close overclock/monitoring software that injects into the kernel during a match.
+- **Persistent "Marked for deletion":** boot into safe mode, delete
+  `C:\Windows\System32\drivers\vgk.sys` manually, and restart.
+- **Secure Boot / virtualization:** Vanguard requires Secure Boot enabled (or on Win11 it allows
+  a mode without Secure Boot with conflicting HVCI disabled). Check with
+  `msinfo32` -> "Secure Boot State: On".
+- **Third-party antivirus:** exclude `C:\Program Files\Riot Vanguard\` and
+  `vgk.sys` in the AV; false positives can corrupt the installation.
+- **Windows N/EDU without Media Feature Pack** or "lite" images missing a component:
+  install Media Feature Pack and try again.
 
 ---
 
-## Fase 5 — Bans por bots/hacks: limpieza del sistema y revisión
+## Phase 5 - Bot/hack bans: system cleanup and review
 
-Los bans de Vanguard se emitan por detección en el lado de Riot, pero las detecciones falsas
-suelen venir de software del PC. Plan:
+Vanguard bans are issued by detection on Riot's side, but false detections
+often come from software on the PC. Plan:
 
-### 5.1 Eliminar todo lo que dispara detecciones
+### 5.1 Remove everything that triggers detections
 
 ```powershell
-# Desinstalar software de automatización/cheats y hooks conocidos:
-# - AutoHotkey scripts, clickers, " scripting" de LoL
-# - Overlays: MSI Afterburner/RTSS, Discord overlay (durante partidas), OBS game capture con hook
-# - Cheat Engine, WeMod, trainers, parseadores de memoria
-# - RGB/monitorización con drivers de kernel: iCUE, SignalRGB antiguo, Fan controllers
+# Uninstall automation/cheat software and known hooks:
+# - AutoHotkey scripts, clickers, LoL scripting
+# - Overlays: MSI Afterburner/RTSS, Discord overlay (during matches), OBS game capture with hook
+# - Cheat Engine, WeMod, trainers, memory parsers
+# - RGB/monitoring with kernel drivers: iCUE, old SignalRGB, fan controllers
 Get-Package -Name "*Cheat Engine*","*WeMod*" -ErrorAction SilentlyContinue | Uninstall-Package
 ```
 
-- Desinstalar (no solo cerrar) cualquier herramienta de bots/scripting de LoL
-  (p. ej. scripts de auto-pilot, ward-hoppers, "Elo boosting tools").
-- Quitar plugins/injectores del cliente LoL (Skins por terceros, custom maps no oficiales,
-  plugins de LCS en el cliente).
-- Dejar solo software firmado: drivers de GPU/ chipset oficiales de Windows Update o del fabricante.
+- Uninstall (not just close) any LoL bot/scripting tool
+  (for example auto-pilot scripts, ward-hoppers, "Elo boosting tools").
+- Remove plugins/injectors from the LoL client (third-party skins, unofficial custom maps,
+  client plugins).
+- Keep only signed software: official GPU/chipset drivers from Windows Update or the manufacturer.
 
-### 5.2 Revisar el ban
+### 5.2 Review the ban
 
-1. **Comprobar estado del ban** en `https://account.leagueoflegends.com/` →
-   sección de sanciones, o en el cliente al iniciar sesión.
-2. **Apelar vía soporte de Riot** (`https://support.riotgames.com/`):
-   - Categoría: *Sanciones → Appeal / Ban Appeal*.
-   - Explicar el caso: "baneo por detección de Vanguard, creemos que es falso positivo".
-   - Adjuntar: captura del mensaje de ban, lista de software instalado,
-     resultado de `sc query vgk`/`vgc`, y fecha/hora del ban.
-   - Si hubo formateo/reinstalación reciente, mencionarlo (los bans de hardware son raros;
-     un falso positivo tras reinstalación suele revisarse).
-3. **Si el ban es por hardware (HWID ban):** requiere revisión de soporte; el plan de
-   fases 2-3 garantiza que el sistema limpio no vuelva a generar detecciones.
-4. **No usar** durante la revisión: ningún script, macro o inyección en el cliente.
+1. **Check the ban status** at `https://account.leagueoflegends.com/` ->
+   penalties section, or in the client when signing in.
+2. **Appeal through Riot support** (`https://support.riotgames.com/`):
+   - Category: *Penalties -> Appeal / Ban Appeal*.
+   - Explain the case: "ban for a Vanguard detection, we believe it is a false positive".
+   - Attach: screenshot of the ban message, list of installed software,
+     result of `sc query vgk`/`vgc`, and date/time of the ban.
+   - If there was a recent format/reinstall, mention it (hardware bans are rare;
+     a false positive after a reinstall is often reviewed).
+3. **If the ban is a hardware ban (HWID ban):** it requires a support review; phases 2-3
+   make sure a clean system does not generate detections again.
+4. **Do not use** during the review: any script, macro, or injection in the client.
 
-### 5.3 Prevención
+### 5.3 Prevention
 
-- Mantener Vanguard y cliente siempre actualizados (actualizaciones automáticas).
-- No ejecutar dos clientes/launchers de LoL a la vez.
-- Evitar instalar cheat tools "de prueba" en el mismo PC donde se juega en ranked.
+- Keep Vanguard and the client always updated (automatic updates).
+- Do not run two LoL clients/launchers at the same time.
+- Avoid installing cheat tools "to try" on the same PC used for ranked play.
 
 ---
 
-## Fase 6 — Verificación final
+## Phase 6 - Final verification
 
 ```powershell
-# Todo en verde:
+# All green:
 sc.exe query vgk   # STATE: 4 RUNNING, START_TYPE: SYSTEM/BOOT
 sc.exe query vgc   # STATE: 4 RUNNING, START_TYPE: AUTO
 Get-Service vgc | Select-Object StartType
 ```
 
-1. Abrir el cliente de LoL y entrar en partida de práctica (sin scripts ni overlays).
-2. Comprobar que no aparece el aviso de Vanguard en la bandeja.
-3. Jugar 1-2 partidas normal draft y confirmar que no hay sanción nueva.
-4. Guardar un punto de restauración con el sistema sano:
+1. Open the LoL client and enter a practice game (no scripts or overlays).
+2. Check that the Vanguard warning does not appear in the tray.
+3. Play 1-2 normal draft games and confirm there is no new penalty.
+4. Save a restore point with the healthy system:
    `Checkpoint-Computer -Description "vanguard-sano"`.
 
 ---
 
-## Scripts auxiliares (implementados)
+## Helper scripts (implemented)
 
-| Script | Fase | Descripción |
+| Script | Phase | Description |
 | --- | --- | --- |
-| `scripts/comun.ps1` | — | Funciones compartidas: `Test-Admin`, `Assert-Admin`, `Write-LogEntry`, `Get-VanguardBackupDir` |
-| `scripts/backup-registro.ps1` | 0 | Exporta `vgc`, `vgk` y `Riot Games\Riot Vanguard` a `Desktop\vanguard-backup\` |
-| `scripts/restaurar-registro.ps1` | — | Restaura un backup `.reg` (por defecto el más reciente) |
-| `scripts/diagnostico.ps1` | 1 | Diagnóstico completo a log con clasificación de fallos (exit 0/2) |
-| `scripts/desinstalar-completo.ps1` | 2 | Desinstalación limpia completa (opcional `-Reboot`) |
-| `scripts/instalar-vanguard.ps1` | 3 | Guía la instalación oficial desde el cliente |
-| `scripts/desbanear-limpieza.ps1` | 5.1 | Detecta software conflictivo; `-Desinstalar` lo elimina |
-| `scripts/verificar.ps1` | 6 | Verificación final con códigos de salida |
-| `scripts/reparar-completo.ps1` | — | Orquestador por fases (`-Fase backup\|diagnostico\|desinstalar\|instalar\|verificar\|todo`) |
-| `scripts/ejecutar-todo.ps1` | — | Bootstrap que se auto-eleva como Administrador |
+| `scripts/comun.ps1` | - | Shared functions: `Test-Admin`, `Assert-Admin`, `Write-LogEntry`, `Get-VanguardBackupDir` |
+| `scripts/backup-registro.ps1` | 0 | Exports `vgc`, `vgk`, and `Riot Games\Riot Vanguard` to `Desktop\vanguard-backup\` |
+| `scripts/restaurar-registro.ps1` | - | Restores a `.reg` backup (newest by default) |
+| `scripts/diagnostico.ps1` | 1 | Full diagnostics to a log, with failure classification (exit 0/2) |
+| `scripts/desinstalar-completo.ps1` | 2 | Complete clean uninstall (optional `-Reboot`) |
+| `scripts/instalar-vanguard.ps1` | 3 | Guides the official installation from the client |
+| `scripts/desbanear-limpieza.ps1` | 5.1 | Detects conflicting software; `-Desinstalar` removes it |
+| `scripts/verificar.ps1` | 6 | Final verification with exit codes |
+| `scripts/reparar-completo.ps1` | - | Phase orchestrator (`-Fase backup\|diagnostico\|desinstalar\|instalar\|verificar\|todo`) |
+| `scripts/ejecutar-todo.ps1` | - | Bootstrap that elevates itself as Administrator |
 
-*Última actualización del plan: 2026-12-20.*
+*Plan last updated: 2026-12-20.*

@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Guiia y lanza la instalacion limpia de Riot Vanguard (fase 3 del plan).
+    Guides and starts a clean Riot Vanguard installation (plan phase 3).
 .DESCRIPTION
-    Vanguard no tiene instalador standalone oficial: se instala desde el propio
-    cliente de League of Legends (o con el archivo oficial de Vanguard que Riot
-    publica en support.riotgames.com). El script abre las paginas oficiales y
-    deja el sistema listo (servicios limpios, IFEO sin bloqueos).
-    Ejecutar como Administrador.
+    Vanguard has no official standalone installer: it is installed from the
+    League of Legends client (or with the official Vanguard file that Riot
+    publishes on support.riotgames.com). The script opens the official pages and
+    leaves the system ready.
+    Run as Administrator.
 #>
 [CmdletBinding()]
 param()
@@ -15,22 +15,22 @@ param()
 . "$PSScriptRoot\comun.ps1"
 Assert-Admin -Nombre "instalar-vanguard.ps1"
 
-Write-LogEntry "Comprobando estado previo..." -Nivel INFO
+Write-LogEntry "Checking previous state..." -Nivel INFO
 $existeVgc = Test-Path "C:\Program Files\Riot Vanguard\vgc.exe"
 if ($existeVgc) {
-    Write-LogEntry "Vanguard ya esta instalado. Si da problemas, ejecuta primero desinstalar-completo.ps1" -Nivel WARN
+    Write-LogEntry "Vanguard is already installed. If it has problems, run desinstalar-completo.ps1 first" -Nivel WARN
 }
 
-Write-LogEntry "Asegurate de que el cliente de Riot esta instalado y actualizado." -Nivel WARN
-Write-LogEntry "1) Abre el cliente de League of Legends." -Nivel INFO
-Write-LogEntry "2) Si Vanguard falta o esta corrupto, el cliente lo reinstala solo al iniciar una partida." -Nivel INFO
-Write-LogEntry "3) Alternativa oficial: pagina de descarga de League of Legends." -Nivel INFO
+Write-LogEntry "Make sure the Riot Client is installed and up to date." -Nivel WARN
+Write-LogEntry "1) Open the League of Legends client." -Nivel INFO
+Write-LogEntry "2) If Vanguard is missing or corrupted, the client reinstalls it when a match starts." -Nivel INFO
+Write-LogEntry "3) Official alternative: the League of Legends download page." -Nivel INFO
 
-$abrir = Read-Host "Abrir ahora las paginas oficiales (S/N)"
-if ($abrir -eq "S" -or $abrir -eq "s") {
+$abrir = Read-Host "Open the official pages now? (Y/N)"
+if ($abrir -eq "Y" -or $abrir -eq "y") {
     Start-Process "https://leagueoflegends.com/"
     Start-Process "https://support.riotgames.com/hc/en-us/articles/229984808"
 }
 
-Write-LogEntry "Cuando termines, ejecuta scripts/verificar.ps1 para confirmar que Vanguard funciona." -Nivel INFO
+Write-LogEntry "When you finish, run scripts/verificar.ps1 to confirm that Vanguard works." -Nivel INFO
 exit 0

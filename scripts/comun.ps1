@@ -1,4 +1,4 @@
-# Funciones compartidas para los scripts de reparacion de Vanguard.
+# Shared functions for the Vanguard repair scripts.
 # Dot-sourcing: . "$PSScriptRoot\comun.ps1"
 
 function Test-Admin {
@@ -9,9 +9,9 @@ function Test-Admin {
 }
 
 function Assert-Admin {
-    param([string] $Nombre = "Este script")
+    param([string] $Nombre = "This script")
     if (-not (Test-Admin)) {
-        Write-Error "$Nombre requiere PowerShell como ADMINISTRADOR. clic derecho sobre PowerShell > 'Ejecutar como administrador'."
+        Write-Error "$Nombre requires PowerShell as ADMINISTRATOR. Right-click PowerShell > 'Run as administrator'."
         exit 1
     }
 }
